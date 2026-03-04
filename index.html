@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Planning Services - Live</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Lobster&family=Inter:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body { background-color: #0f172a; color: white; font-family: 'Inter', sans-serif; }
+        .logo-font { font-family: 'Lobster', cursive; }
+        .column-container { background: rgba(30, 41, 59, 0.3); min-height: 80vh; border-radius: 20px; padding: 12px; border: 1px solid rgba(255,255,255,0.05); }
+        .appt-card { background: white; color: #1e293b; border-radius: 16px; padding: 15px; margin-bottom: 15px; border-left: 8px solid #8b5cf6; transition: transform 0.2s; }
+        .appt-card:hover { transform: scale(1.02); }
+        .status-completed { border-left-color: #22c55e; opacity: 0.6; }
+        .time-badge { background: #1e293b; color: white; padding: 4px 10px; border-radius: 8px; font-weight: 900; font-size: 13px; }
+    </style>
+</head>
+<body>
+
+    <div id="main-app" class="min-h-screen flex flex-col">
+        <header class="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-900 sticky top-0 z-50">
+            <div class="flex items-center gap-3">
+                <span class="text-3xl">📅</span>
+                <h1 class="logo-font text-2xl text-white">Pro<span class="text-purple-500">Service</span></h1>
+            </div>
+            <div class="bg-slate-800 px-4 py-1.5 rounded-full border border-slate-700 flex items-center gap-2">
+                <span class="w-2.5 h-2.5 bg-green-500 rounded-full animate-pulse"></span>
+                <span class="font-black text-[10px] tracking-widest text-white uppercase">Planning Synchrone</span>
+            </div>
+        </header>
+
+        <main class="p-4 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div>
+                <h3 class="font-black text-slate-400 uppercase mb-4 text-xs tracking-[0.2em]">Passés</h3>
+                <div id="col-past" class="column-container"></div>
+            </div>
+            <div>
+                <h3 class="font-black text-purple-400 uppercase mb-4 text-xs tracking-[0.2em]">Aujourd'hui</h3>
+                <div id="col-today" class="column-container"></div>
+            </div>
+            <div>
+                <h3 class="font-black text-blue-400 uppercase mb-4 text-xs tracking-[0.2em]">À Venir</h3>
+                <div id="col-future" class="column-container"></div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const SUPABASE_URL = "https://TON_URL.supabase.co";
+        const SUPABASE_KEY = "TON_KEY";
+        const BUSINESS_ID = "TON_BUSINESS_UUID";
+
+        const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        async function init() {
+            await refreshData();
+            
+            // Écoute Realtime sur les RDV
+            _supabase.channel('any')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, () => {
+                    console.log("Mise à jour reçue !");
+                    refreshData();
+                })
+                .subscribe();
+        }
+
+        async function refreshData() {
+            const { data } = await _supabase
+                .from('appointments')
+                .select('*, clients(name, phone_number), services(name, duration_minutes)')
+                .eq('business_id', BUSINESS_ID)
+                .order('start_time', { ascending: true });
+
+            if (data) render(data);
+        }
+
+        function render(items) {
+            const cols = { past: document.getElementById('col-past'), today: document.getElementById('col-today'), future: document.getElementById('col-future') };
+            Object.values(cols).forEach(c => c.innerHTML = '');
+            const now = new Date();
+
+            items.forEach(item => {
+                const start = new Date(item.start_time);
+                const isToday = start.toDateString() === now.toDateString();
+                const isPast = start < now && item.status === 'completed';
+
+                const card = document.createElement('div');
+                card.className = `appt-card ${item.status === 'completed' ? 'status-completed' : ''}`;
+                card.innerHTML = `
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="time-badge">${start.toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'})}</span>
+                        <span class="text-[10px] font-black text-slate-400 uppercase">${item.services?.duration_minutes} min</span>
+                    </div>
+                    <div class="font-black text-slate-900 mb-1 uppercase text-sm">${item.services?.name || 'Prestation'}</div>
+                    <div class="text-xs text-slate-500 font-bold mb-3 italic">👤 ${item.clients?.name}</div>
+                    ${item.status !== 'completed' ? `
+                        <button onclick="markDone('${item.id}')" class="w-full bg-purple-600 text-white text-[10px] font-black py-2 rounded-lg uppercase">Terminer</button>
+                    ` : ''}
+                `;
+
+                if (isPast) cols.past.appendChild(card);
+                else if (isToday) cols.today.appendChild(card);
+                else cols.future.appendChild(card);
+            });
+        }
+
+        async function markDone(id) {
+            await _supabase.from('appointments').update({ status: 'completed' }).eq('id', id);
+        }
+
+        init();
+    </script>
+</body>
+</html>
